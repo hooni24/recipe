@@ -23,19 +23,12 @@ PASSWORD=가족비밀번호 SESSION_SECRET=$(openssl rand -hex 32) node server.j
 
 ### 서버(도커)
 
-```bash
-cp .env.example .env     # PASSWORD, SESSION_SECRET을 채운다
-mkdir -p data            # 데이터 폴더를 미리 만들어 둔다(소유자 맞추기)
-docker compose up -d --build
-```
-
+main에 병합하면 GitHub Actions가 테스트 후 이미지를 `ghcr.io/hooni24/recipe:latest`로 올리고, 서버 크론이 받아 재기동한다.
+운영 구성(compose, 갱신·백업 스크립트, cloudflared 연결)은 [deploy/README.md](deploy/README.md)를 본다.
 상시 서비스는 반드시 `docker compose up -d`로 띄운다(도즐 알림 대상이 된다).
+
 컨테이너는 호스트의 `127.0.0.1:HOST_PORT`(기본 9995)로만 열린다. 로그인 시도 제한이 cloudflared가 넘기는
 `cf-connecting-ip` 헤더를 믿기 때문에, 같은 망의 다른 기기가 이 포트에 직접 닿지 못하게 한 것이다.
-cloudflared가 컨테이너라 127.0.0.1로 닿지 않으면 `.env`에 `HOST_BIND=0.0.0.0`을 넣되, 그러면 집 와이파이·테일스케일에서
-이 포트로 직접 접속할 수 있다는 점을 알고 쓴다. 외부 공개는 서버에 이미 있는
-cloudflared의 공개 호스트 이름(`recipe.hooni24.com`)이 이 포트를 가리키게 직접 설정한다.
-호스트 포트가 다른 서비스와 겹치지 않는지는 배포할 때 확인한다.
 
 ## 환경변수
 
@@ -55,7 +48,7 @@ cloudflared의 공개 호스트 이름(`recipe.hooni24.com`)이 이 포트를 �
 - `data/recipes.db`: 레시피(SQLite)
 - `data/uploads/`: 사진 파일
 
-백업은 서버를 잠깐 멈추거나(`docker compose stop`) 조용한 때에 `data/` 폴더를 통째로 복사하면 된다.
+백업은 서버에서 `backup.sh`가 매일 자동으로 한다(WAL 모드라 파일을 그냥 복사하면 안전하지 않다). 방법과 복원은 [deploy/README.md](deploy/README.md).
 
 ## 폰에 설치하기
 
