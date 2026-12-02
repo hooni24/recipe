@@ -2,6 +2,8 @@
 import { api } from "./api.js";
 import { toast } from "./ui.js";
 import * as list from "./list.js";
+import * as detail from "./detail.js";
+import * as cook from "./cook.js";
 
 const root = document.getElementById("app");
 
@@ -20,8 +22,14 @@ const ctx = {
   },
 };
 
-// [해시 패턴, 뷰 모듈, id가 필요한가]. 상세·요리·폼은 이후 태스크에서 추가된다.
-const routes = [[/^(?:#\/?)?$/, list, false]];
+// [해시 패턴, 뷰 모듈, id가 필요한가]. 폼은 이후 태스크에서 추가된다.
+const routes = [
+  [/^(?:#\/?)?$/, list, false],
+  [/^#\/r\/(\d+)$/, detail, true],
+  [/^#\/cook\/(\d+)$/, cook, true],
+];
+
+let current = null;
 
 function route() {
   for (const [pattern, view, needsId] of routes) {
@@ -29,6 +37,8 @@ function route() {
     if (!m) continue;
     const id = m[1] ? Number(m[1]) : undefined;
     if (needsId && !ctx.recipes.some((r) => r.id === id)) return ctx.go("#/");
+    current?.hide?.(); // 떠나는 화면이 잡고 있던 자원(화면 꺼짐 방지 등)을 놓는다.
+    current = view;
     window.scrollTo(0, 0);
     return view.show(root, ctx, { id });
   }
