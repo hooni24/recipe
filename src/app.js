@@ -1,7 +1,11 @@
 // HTTP 라우팅과 API. createApp이 돌려주는 함수를 http.createServer에 그대로 넘긴다.
-import { createRecipe, deleteRecipe, getRecipe, listRecipes, updateRecipe } from "./db.js";
+import {
+  addPhoto, countPhotos, createRecipe, deleteRecipe, getRecipe, listRecipes, removePhoto, updateRecipe,
+} from "./db.js";
 import { createRateLimiter, safeEqual, signSession, verifySession } from "./auth.js";
 import { validateRecipe } from "./validate.js";
+import { MAX_PHOTO_BYTES, MAX_PHOTOS_PER_RECIPE, deletePhotoFiles, isJpeg, savePhoto } from "./photos.js";
+import { serveFile } from "./static.js";
 
 const JSON_LIMIT = 100 * 1024;
 const YEAR_SECONDS = 365 * 24 * 3600;
@@ -29,7 +33,7 @@ function sendEmpty(res, status, headers = {}) {
 }
 
 // 본문을 limit 바이트까지 읽는다. 넘치면 끝까지 흘려보낸 뒤 413을 던져 연결이 끊기지 않게 한다.
-function readBody(req, limit) {
+function readBody(req, limit, tooBigMessage = "요청이 너무 커요.") {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -39,7 +43,7 @@ function readBody(req, limit) {
       if (size > limit) tooBig = true;
       else chunks.push(chunk);
     });
-    req.on("end", () => (tooBig ? reject(new HttpError(413, "요청이 너무 커요.")) : resolve(Buffer.concat(chunks))));
+    req.on("end", () => (tooBig ? reject(new HttpError(413, tooBigMessage)) : resolve(Buffer.concat(chunks))));
     req.on("error", reject);
   });
 }
@@ -132,8 +136,51 @@ export function createApp({ db, uploadDir, publicDir, password, secret, secureCo
       }
       if (method === "DELETE") {
         requireLogin(req);
-        if (deleteRecipe(db, id) === null) throw notFound();
+        const names = deleteRecipe(db, id);
+        if (names === null) throw notFound();
+        await deletePhotoFiles(uploadDir, names);
         return sendEmpty(res, 204);
+      }
+    }
+
+    const photos = pathname.match(/^\/api\/recipes\/(\d+)\/photos$/);
+    if (photos && method === "POST") {
+      const id = Number(photos[1]);
+      requireLogin(req);
+      if (!getRecipe(db, id)) throw notFound();
+      const buf = await readBody(req, MAX_PHOTO_BYTES, "사진은 5MB까지 올릴 수 있어요.");
+      if (!isJpeg(buf)) throw new HttpError(400, "JPEG 사진만 올릴 수 있어요.");
+      if (countPhotos(db, id) >= MAX_PHOTOS_PER_RECIPE) {
+        throw new HttpError(409, `사진은 레시피당 ${MAX_PHOTOS_PER_RECIPE}장까지 올릴 수 있어요.`);
+      }
+      const filename = await savePhoto(uploadDir, buf);
+      const photo = addPhoto(db, id, filename);
+      if (!photo) {
+        await deletePhotoFiles(uploadDir, [filename]);
+        throw notFound();
+      }
+      return sendJson(res, 201, photo);
+    }
+
+    const photo = pathname.match(/^\/api\/recipes\/(\d+)\/photos\/(\d+)$/);
+    if (photo && method === "DELETE") {
+      requireLogin(req);
+      const filename = removePhoto(db, Number(photo[1]), Number(photo[2]));
+      if (filename === null) throw new HttpError(404, "사진을 찾을 수 없어요.");
+      await deletePhotoFiles(uploadDir, [filename]);
+      return sendEmpty(res, 204);
+    }
+
+    if (pathname.startsWith("/api/")) throw new HttpError(404, "찾을 수 없어요.");
+
+    if (method === "GET" || method === "HEAD") {
+      if (pathname.startsWith("/uploads/")) {
+        const sent = await serveFile(uploadDir, pathname.slice("/uploads".length), res, {
+          "Cache-Control": "public, max-age=31536000, immutable",
+        });
+        if (sent) return;
+      } else if (await serveFile(publicDir, pathname, res, { "Cache-Control": "no-cache" })) {
+        return;
       }
     }
 
@@ -144,6 +191,7 @@ export function createApp({ db, uploadDir, publicDir, password, secret, secureCo
     try {
       await route(req, res);
     } catch (err) {
+      req.resume(); // 읽지 않은 본문이 있으면 흘려보내 연결을 유지한다.
       if (res.headersSent) return res.destroy();
       if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message });
       console.error(err);
