@@ -8,6 +8,14 @@ test("제목이 없으면 오류", () => {
   assert.match(r.error, /제목/);
 });
 
+test("오류 메시지의 조사가 받침에 맞는다", () => {
+  assert.equal(validateRecipe({}).error, "제목을 입력해 주세요.");
+  assert.equal(validateRecipe({ title: "a", description: "가".repeat(201) }).error, "설명은 200자까지 쓸 수 있어요.");
+  assert.equal(validateRecipe({ title: "a", servings: "가".repeat(21) }).error, "분량은 20자까지 쓸 수 있어요.");
+  assert.equal(validateRecipe({ title: "a", time: "가".repeat(21) }).error, "조리 시간은 20자까지 쓸 수 있어요.");
+  assert.equal(validateRecipe({ title: "a", tags: Array(11).fill("t") }).error, "태그는 10개까지 쓸 수 있어요.");
+});
+
 test("제목 81자는 오류, 80자는 통과", () => {
   assert.equal(validateRecipe({ title: "가".repeat(81) }).ok, false);
   assert.equal(validateRecipe({ title: "가".repeat(80) }).ok, true);

@@ -4,6 +4,8 @@ import { toast } from "./ui.js";
 import * as list from "./list.js";
 import * as detail from "./detail.js";
 import * as cook from "./cook.js";
+import * as form from "./form.js";
+import { logout, openLogin } from "./login.js";
 
 const root = document.getElementById("app");
 
@@ -20,13 +22,17 @@ const ctx = {
   setLoggedIn(v) {
     ctx.loggedIn = v;
   },
+  refresh: () => route(), // 로그인 상태가 바뀐 뒤 지금 화면을 다시 그린다.
+  onMe: () => (ctx.loggedIn ? logout(ctx) : openLogin(ctx)),
 };
 
-// [해시 패턴, 뷰 모듈, id가 필요한가]. 폼은 이후 태스크에서 추가된다.
+// [해시 패턴, 뷰 모듈, id가 필요한가]
 const routes = [
   [/^(?:#\/?)?$/, list, false],
   [/^#\/r\/(\d+)$/, detail, true],
   [/^#\/cook\/(\d+)$/, cook, true],
+  [/^#\/new$/, form, false],
+  [/^#\/edit\/(\d+)$/, form, true],
 ];
 
 let current = null;
