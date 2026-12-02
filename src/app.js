@@ -68,6 +68,8 @@ function readCookie(req, name) {
 
 export function createApp({ db, uploadDir, publicDir, password, secret, secureCookie = false, now = Date.now }) {
   const limiter = createRateLimiter({ now });
+  // IP 헤더를 바꿔 가며(또는 IPv6 주소를 돌려 가며) 한도를 피하는 시도를 막는 전체 한도.
+  const globalLimiter = createRateLimiter({ max: 30, now });
 
   const isLoggedIn = (req) => verifySession(secret, readCookie(req, "session"), now());
   const requireLogin = (req) => {
@@ -82,10 +84,14 @@ export function createApp({ db, uploadDir, publicDir, password, secret, secureCo
 
   async function login(req, res) {
     const ip = clientIp(req);
-    if (limiter.blocked(ip)) throw new HttpError(429, "잠시 후 다시 시도해 주세요.");
+    // 본문을 다 읽은 뒤에 한도를 확인한다. 읽기 전에 확인하면 본문을 늦게 보내는 동시 요청이 한도를 모두 통과한다.
+    // 아래 확인·비교·기록은 await 없이 한 번에 끝나야 한다.
     const body = await readJson(req);
-    if (typeof body.password !== "string" || !safeEqual(body.password, password)) {
+    if (limiter.blocked(ip) || globalLimiter.blocked("all")) throw new HttpError(429, "잠시 후 다시 시도해 주세요.");
+    const given = body !== null && typeof body === "object" ? body.password : undefined;
+    if (typeof given !== "string" || !safeEqual(given, password)) {
       limiter.recordFailure(ip);
+      globalLimiter.recordFailure("all");
       throw new HttpError(401, "비밀번호가 맞지 않아요.");
     }
     limiter.clear(ip);

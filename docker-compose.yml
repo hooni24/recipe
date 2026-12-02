@@ -13,5 +13,8 @@ services:
     user: "${APP_UID:-1000}:${APP_GID:-1000}"
     volumes:
       - ./data:/app/data
+    # 기본은 서버 자신(127.0.0.1)에서만 열린다. 서버는 cloudflared가 넘기는 cf-connecting-ip 헤더를 믿으므로
+    # 같은 망의 다른 기기가 직접 이 포트에 닿으면 헤더를 위조해 로그인 시도 제한을 피할 수 있다.
+    # cloudflared가 다른 컨테이너라 127.0.0.1로는 닿지 않을 때만 HOST_BIND=0.0.0.0 으로 바꾼다.
     ports:
-      - "${HOST_PORT:-9995}:3000"
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-9995}:3000"
