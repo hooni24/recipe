@@ -1,0 +1,153 @@
+// HTTP 라우팅과 API. createApp이 돌려주는 함수를 http.createServer에 그대로 넘긴다.
+import { createRecipe, deleteRecipe, getRecipe, listRecipes, updateRecipe } from "./db.js";
+import { createRateLimiter, safeEqual, signSession, verifySession } from "./auth.js";
+import { validateRecipe } from "./validate.js";
+
+const JSON_LIMIT = 100 * 1024;
+const YEAR_SECONDS = 365 * 24 * 3600;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+function sendEmpty(res, status, headers = {}) {
+  res.writeHead(status, headers);
+  res.end();
+}
+
+// 본문을 limit 바이트까지 읽는다. 넘치면 끝까지 흘려보낸 뒤 413을 던져 연결이 끊기지 않게 한다.
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let tooBig = false;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) tooBig = true;
+      else chunks.push(chunk);
+    });
+    req.on("end", () => (tooBig ? reject(new HttpError(413, "요청이 너무 커요.")) : resolve(Buffer.concat(chunks))));
+    req.on("error", reject);
+  });
+}
+
+async function readJson(req) {
+  const buf = await readBody(req, JSON_LIMIT);
+  if (buf.length === 0) return {};
+  try {
+    return JSON.parse(buf.toString("utf8"));
+  } catch {
+    throw new HttpError(400, "요청 내용을 읽을 수 없어요.");
+  }
+}
+
+function readCookie(req, name) {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return undefined;
+}
+
+export function createApp({ db, uploadDir, publicDir, password, secret, secureCookie = false, now = Date.now }) {
+  const limiter = createRateLimiter({ now });
+
+  const isLoggedIn = (req) => verifySession(secret, readCookie(req, "session"), now());
+  const requireLogin = (req) => {
+    if (!isLoggedIn(req)) throw new HttpError(401, "가족 로그인이 필요해요.");
+  };
+  const clientIp = (req) => String(req.headers["cf-connecting-ip"] ?? req.socket.remoteAddress ?? "unknown");
+  const cookieFlags = (req) => {
+    const https = secureCookie || String(req.headers["x-forwarded-proto"] ?? "").includes("https");
+    return `HttpOnly; SameSite=Lax; Path=/${https ? "; Secure" : ""}`;
+  };
+  const notFound = () => new HttpError(404, "레시피를 찾을 수 없어요.");
+
+  async function login(req, res) {
+    const ip = clientIp(req);
+    if (limiter.blocked(ip)) throw new HttpError(429, "잠시 후 다시 시도해 주세요.");
+    const body = await readJson(req);
+    if (typeof body.password !== "string" || !safeEqual(body.password, password)) {
+      limiter.recordFailure(ip);
+      throw new HttpError(401, "비밀번호가 맞지 않아요.");
+    }
+    limiter.clear(ip);
+    const token = signSession(secret, now());
+    res.setHeader("Set-Cookie", `session=${token}; Max-Age=${YEAR_SECONDS}; ${cookieFlags(req)}`);
+    sendJson(res, 200, { loggedIn: true });
+  }
+
+  async function route(req, res) {
+    let pathname;
+    try {
+      pathname = new URL(req.url, "http://localhost").pathname;
+    } catch {
+      throw new HttpError(400, "주소가 올바르지 않아요.");
+    }
+    const { method } = req;
+
+    if (pathname === "/api/me" && method === "GET") return sendJson(res, 200, { loggedIn: isLoggedIn(req) });
+    if (pathname === "/api/login" && method === "POST") return login(req, res);
+    if (pathname === "/api/logout" && method === "POST") {
+      res.setHeader("Set-Cookie", `session=; Max-Age=0; ${cookieFlags(req)}`);
+      return sendJson(res, 200, { loggedIn: false });
+    }
+
+    if (pathname === "/api/recipes" && method === "GET") return sendJson(res, 200, listRecipes(db));
+    if (pathname === "/api/recipes" && method === "POST") {
+      requireLogin(req);
+      const checked = validateRecipe(await readJson(req));
+      if (!checked.ok) throw new HttpError(400, checked.error);
+      return sendJson(res, 201, createRecipe(db, checked.value));
+    }
+
+    const one = pathname.match(/^\/api\/recipes\/(\d+)$/);
+    if (one) {
+      const id = Number(one[1]);
+      if (method === "GET") {
+        const recipe = getRecipe(db, id);
+        if (!recipe) throw notFound();
+        return sendJson(res, 200, recipe);
+      }
+      if (method === "PUT") {
+        requireLogin(req);
+        const checked = validateRecipe(await readJson(req));
+        if (!checked.ok) throw new HttpError(400, checked.error);
+        const recipe = updateRecipe(db, id, checked.value);
+        if (!recipe) throw notFound();
+        return sendJson(res, 200, recipe);
+      }
+      if (method === "DELETE") {
+        requireLogin(req);
+        if (deleteRecipe(db, id) === null) throw notFound();
+        return sendEmpty(res, 204);
+      }
+    }
+
+    throw new HttpError(404, "찾을 수 없어요.");
+  }
+
+  return async function handler(req, res) {
+    try {
+      await route(req, res);
+    } catch (err) {
+      if (res.headersSent) return res.destroy();
+      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message });
+      console.error(err);
+      sendJson(res, 500, { error: "서버에 문제가 생겼어요. 잠시 후 다시 시도해 주세요." });
+    }
+  };
+}
