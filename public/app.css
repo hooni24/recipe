@@ -1,4 +1,5 @@
 /* 시안 C 컴팩트(docs/design/mock)를 옮긴 스타일. 색·간격은 시안 값을 따른다. */
+@font-face{font-family:"Pretendard Variable";font-weight:45 920;font-style:normal;font-display:swap;src:url("/fonts/PretendardVariable.woff2") format("woff2-variations")}
 :root{
   --bg:#fff; --card:#F7F8FA; --field:#F2F4F6; --ink:#191F28; --sub:#6B7684; --line:#EEF0F3;
   --acc:#3182F6; --accsoft:#E8F1FE; --accsh:rgba(49,130,246,.4); --cta:#3182F6; --danger:#E5484D;

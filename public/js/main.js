@@ -53,7 +53,8 @@ function route() {
 
 async function start() {
   try {
-    const [me, recipes] = await Promise.all([api.me(), api.listRecipes()]);
+    // 오프라인이면 로그인 확인은 건너뛰고 보기 전용으로 연다(레시피는 캐시에서 온다).
+    const [me, recipes] = await Promise.all([api.me().catch(() => ({ loggedIn: false })), api.listRecipes()]);
     ctx.loggedIn = me.loggedIn;
     ctx.recipes = recipes;
   } catch (err) {
@@ -66,3 +67,7 @@ async function start() {
 }
 
 start();
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
