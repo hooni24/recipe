@@ -68,12 +68,15 @@ echo "MCP_API_KEY=$(openssl rand -hex 32)" >> .env
 docker compose up -d
 ```
 
-클로드(claude.ai) 설정 → 커넥터 → 커스텀 커넥터 추가:
+클로드(claude.ai) 설정 → 커넥터 → 커스텀 커넥터 추가(웹 브라우저에서):
 
 | 항목 | 값 |
 |---|---|
 | URL | `https://recipe.hooni24.com/mcp` |
-| Request headers | `Authorization`: `Bearer <MCP_API_KEY 값>` |
+| 인증 | 로그인 없음(No sign-in). OAuth 칸은 비운다 |
+| Request headers | `X-API-Key`: `<MCP_API_KEY 값>` (`Bearer ` 없이) |
+
+"로그인을 시작할 수 없다"는 문구가 나오면 키가 전달되지 않았거나 틀린 것이다. 커넥터를 지우고 헤더를 다시 넣는다.
 
 키가 새면 `.env`의 값을 바꾸고 `docker compose up -d` 한 뒤 커넥터의 헤더도 바꾼다.
 
