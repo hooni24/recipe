@@ -13,7 +13,18 @@ export function loadConfig(env) {
   }
   const port = env.PORT === undefined || env.PORT === "" ? 3000 : Number(env.PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("환경변수 PORT가 올바르지 않아요.");
-  return { port, dataDir: env.DATA_DIR || "./data", password: env.PASSWORD, secret: env.SESSION_SECRET };
+  const mcpKey = env.MCP_API_KEY || "";
+  if (mcpKey && (mcpKey.length < 32 || mcpKey === env.PASSWORD || mcpKey === env.SESSION_SECRET)) {
+    throw new Error("환경변수 MCP_API_KEY는 32자 이상이고 PASSWORD·SESSION_SECRET과 달라야 해요. (openssl rand -hex 32)");
+  }
+  return {
+    port,
+    dataDir: env.DATA_DIR || "./data",
+    password: env.PASSWORD,
+    secret: env.SESSION_SECRET,
+    mcpKey,
+    publicUrl: (env.PUBLIC_URL || "https://recipe.hooni24.com").replace(/\/+$/, ""),
+  };
 }
 
 function main() {
@@ -25,7 +36,10 @@ function main() {
   const db = openDb(join(dataDir, "recipes.db"));
 
   const server = http.createServer(
-    createApp({ db, uploadDir, publicDir: join(root, "public"), password: config.password, secret: config.secret }),
+    createApp({
+      db, uploadDir, publicDir: join(root, "public"),
+      password: config.password, secret: config.secret, mcpKey: config.mcpKey, publicUrl: config.publicUrl,
+    }),
   );
   server.listen(config.port, "0.0.0.0", () => console.log(`레시피북이 ${config.port} 포트에서 실행 중이에요.`));
 

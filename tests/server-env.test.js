@@ -31,3 +31,14 @@ test("PORT·DATA_DIR를 읽고, 잘못된 PORT는 오류", () => {
 test("import만으로는 서버가 뜨지 않는다(이 테스트가 끝나면 프로세스가 종료됨)", () => {
   assert.equal(typeof loadConfig, "function");
 });
+
+test("MCP_API_KEY는 비면 꺼짐, 32자 미만이거나 다른 비밀값과 같으면 오류", () => {
+  const base = { PASSWORD: "p".repeat(32), SESSION_SECRET: SECRET };
+  assert.equal(loadConfig(base).mcpKey, "");
+  assert.equal(loadConfig(base).publicUrl, "https://recipe.hooni24.com");
+  assert.equal(loadConfig({ ...base, MCP_API_KEY: "m".repeat(32), PUBLIC_URL: "http://x:1/" }).publicUrl, "http://x:1");
+  assert.equal(loadConfig({ ...base, MCP_API_KEY: "m".repeat(32) }).mcpKey, "m".repeat(32));
+  for (const key of ["m".repeat(31), base.PASSWORD, SECRET]) {
+    assert.throws(() => loadConfig({ ...base, MCP_API_KEY: key }), /MCP_API_KEY/);
+  }
+});

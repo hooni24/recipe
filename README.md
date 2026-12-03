@@ -36,10 +36,20 @@ main에 병합하면 GitHub Actions가 테스트 후 이미지를 `ghcr.io/hooni
 |---|---|---|
 | `PASSWORD` | 예 | 가족 공용 비밀번호 |
 | `SESSION_SECRET` | 예 | 로그인 쿠키 서명용 비밀값, 32자 이상(`openssl rand -hex 32`). 바꾸면 모든 가족의 로그인이 풀린다 |
+| `MCP_API_KEY` | 아니오 | 클로드 앱용 MCP 키, 32자 이상. 비우면 `/mcp`가 꺼진다 |
+| `PUBLIC_URL` | 아니오 | MCP가 알려 주는 수정 화면 주소의 앞부분, 기본 `https://recipe.hooni24.com` |
 | `PORT` | 아니오 | 서버 포트, 기본 3000 |
 | `DATA_DIR` | 아니오 | 데이터 폴더, 기본 `./data` (도커에서는 `/app/data`) |
 | `HOST_PORT` | 아니오 | compose가 호스트에 여는 포트, 기본 9995 |
 | `HOST_BIND` | 아니오 | compose가 포트를 여는 주소, 기본 `127.0.0.1` |
+
+## 클로드 앱에서 등록하기
+
+`MCP_API_KEY`를 설정하면 `/mcp`에 원격 MCP가 열린다. 클로드 앱에 커넥터를 붙이고(방법은 [deploy/README.md](deploy/README.md))
+카톡 글, 블로그 링크, 유튜브 링크를 보내면 클로드가 정리해 보여 주고 확인받은 뒤 등록한다.
+
+- 할 수 있는 것: 검색·조회·등록·고치기, 유튜브 설명글 가져오기.
+- 못 하는 것: 삭제, 사진 올리기(앱에서 한다), 유튜브 자막·댓글 읽기.
 
 ## 데이터와 백업
 

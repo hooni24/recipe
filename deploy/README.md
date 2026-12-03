@@ -58,6 +58,25 @@ Cloudflare Zero Trust → Networks → Tunnels → 이 서버의 터널 → Publ
 DNS(CNAME)는 대시보드가 자동으로 만든다. 공개한 뒤 `https://recipe.hooni24.com` 에서 로그인이 되는지(쿠키 `Secure`)와
 다른 기기에서 `127.0.0.1` 이 아닌 주소로 9995 포트에 닿지 않는지 확인한다.
 
+## 클로드 앱 커넥터(MCP)
+
+서버의 `~/docker/recipe/.env`에 키를 넣고 다시 띄운다.
+
+```bash
+cd ~/docker/recipe
+echo "MCP_API_KEY=$(openssl rand -hex 32)" >> .env
+docker compose up -d
+```
+
+클로드(claude.ai) 설정 → 커넥터 → 커스텀 커넥터 추가:
+
+| 항목 | 값 |
+|---|---|
+| URL | `https://recipe.hooni24.com/mcp` |
+| Request headers | `Authorization`: `Bearer <MCP_API_KEY 값>` |
+
+키가 새면 `.env`의 값을 바꾸고 `docker compose up -d` 한 뒤 커넥터의 헤더도 바꾼다.
+
 ## 확인
 
 - Actions 의 test → publish 가 초록색(`gh run watch`).

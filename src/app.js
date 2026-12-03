@@ -6,6 +6,7 @@ import { createRateLimiter, safeEqual, signSession, verifySession } from "./auth
 import { validateRecipe } from "./validate.js";
 import { MAX_PHOTO_BYTES, MAX_PHOTOS_PER_RECIPE, deletePhotoFiles, isJpeg, savePhoto } from "./photos.js";
 import { serveFile } from "./static.js";
+import { handleMcp, rpcError } from "./mcp.js";
 
 const JSON_LIMIT = 100 * 1024;
 const YEAR_SECONDS = 365 * 24 * 3600;
@@ -66,7 +67,12 @@ function readCookie(req, name) {
   return undefined;
 }
 
-export function createApp({ db, uploadDir, publicDir, password, secret, secureCookie = false, now = Date.now }) {
+export function createApp({
+  db, uploadDir, publicDir, password, secret, secureCookie = false, now = Date.now,
+  mcpKey = "", publicUrl = "https://recipe.hooni24.com", fetchFn = fetch,
+}) {
+  // MCP 키 실패는 로그인 한도와 따로 센다.
+  const mcpLimiter = createRateLimiter({ now });
   const limiter = createRateLimiter({ now });
   // IP 헤더를 바꿔 가며(또는 IPv6 주소를 돌려 가며) 한도를 피하는 시도를 막는 전체 한도.
   const globalLimiter = createRateLimiter({ max: 30, now });
@@ -100,6 +106,32 @@ export function createApp({ db, uploadDir, publicDir, password, secret, secureCo
     sendJson(res, 200, { loggedIn: true });
   }
 
+  // 원격 MCP. 상태 없이 POST 하나에 JSON 응답 하나를 준다(SSE·세션 없음).
+  async function mcp(req, res) {
+    const ip = clientIp(req);
+    if (mcpLimiter.blocked(ip)) throw new HttpError(429, "잠시 후 다시 시도해 주세요.");
+    const bearer = String(req.headers.authorization ?? "").match(/^bearer\s+(.+)$/i)?.[1];
+    if (!safeEqual((bearer ?? req.headers["x-api-key"] ?? "").trim(), mcpKey)) {
+      mcpLimiter.recordFailure(ip);
+      throw new HttpError(401, "인증이 필요해요.");
+    }
+    mcpLimiter.clear(ip);
+    if (req.method !== "POST") {
+      req.resume();
+      return sendEmpty(res, 405, { Allow: "POST" });
+    }
+    const body = await readBody(req, JSON_LIMIT);
+    let message;
+    try {
+      message = JSON.parse(body.toString("utf8"));
+    } catch {
+      return sendJson(res, 400, rpcError(null, -32700, "JSON을 읽을 수 없어요."));
+    }
+    const out = await handleMcp(message, { db, publicUrl, fetchFn });
+    if (out === null) return sendEmpty(res, 202);
+    return sendJson(res, out.error?.code === -32600 ? 400 : 200, out);
+  }
+
   async function route(req, res) {
     let pathname;
     try {
@@ -109,6 +141,7 @@ export function createApp({ db, uploadDir, publicDir, password, secret, secureCo
     }
     const { method } = req;
 
+    if (pathname === "/mcp" && mcpKey) return mcp(req, res);
     if (pathname === "/api/me" && method === "GET") return sendJson(res, 200, { loggedIn: isLoggedIn(req) });
     if (pathname === "/api/login" && method === "POST") return login(req, res);
     if (pathname === "/api/logout" && method === "POST") {
