@@ -1,4 +1,4 @@
-// 유튜브 영상 페이지에서 제목·채널·설명글을 읽는다. 유튜브가 페이지 구조를 바꾸면 이 파일만 깨진다.
+// 유튜브 영상 페이지에서 제목·채널·설명글·자막을 읽는다. 유튜브가 페이지 구조를 바꾸면 이 파일만 깨진다.
 
 const HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]);
 const ID = /^[\w-]{11}$/;
@@ -26,6 +26,47 @@ function jsonString(text, key) {
   return m ? JSON.parse(m[1]) : null;
 }
 
+// 웹페이지에 있는 자막 주소는 빈 응답이 와서, 모바일 앱(iOS) 클라이언트로 목록을 받는다.
+const PLAYER = "https://www.youtube.com/youtubei/v1/player";
+const CLIENT = { clientName: "IOS", clientVersion: "20.10.4", deviceModel: "iPhone16,2", hl: "ko" };
+const CAPTION_LIMIT = 30_000;
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+const decode = (s) =>
+  s.replace(/&(#\d+|amp|lt|gt|quot|apos);/g, (m, e) => (e[0] === "#" ? String.fromCodePoint(Number(e.slice(1))) : ENTITIES[e]));
+
+// 자막은 덤이다. 어떤 이유로든 못 받으면 null.
+async function fetchCaptions(id, fetchFn) {
+  try {
+    const player = await fetchFn(PLAYER, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ context: { client: CLIENT }, videoId: id }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const tracks = (await player.json()).captions.playerCaptionsTracklistRenderer.captionTracks;
+    const korean = tracks.filter((t) => t.languageCode === "ko");
+    const track = korean.find((t) => t.kind !== "asr") ?? korean[0] ?? tracks[0];
+    if (!track.baseUrl.startsWith("https://www.youtube.com/")) return null;
+    const res = await fetchFn(track.baseUrl, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    // XML 안의 글은 두 번 인코딩돼 온다(&amp;gt;).
+    const text = [...(await res.text()).matchAll(/<text\b[^>]*>([^<]*)<\/text>/g)]
+      .map((m) => decode(decode(m[1])))
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text) return null;
+    return {
+      language: track.languageCode,
+      auto: track.kind === "asr",
+      text: text.length > CAPTION_LIMIT ? `${text.slice(0, CAPTION_LIMIT)}…(이하 생략)` : text,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchYoutubeInfo(input, fetchFn = fetch) {
   const id = videoId(input);
   if (!id) throw new Error("유튜브 영상 주소가 아니에요.");
@@ -47,5 +88,6 @@ export async function fetchYoutubeInfo(input, fetchFn = fetch) {
   const title = jsonString(details, "title");
   const description = jsonString(details, "shortDescription");
   if (title === null || description === null) throw new Error(`영상 설명글을 읽지 못했어요. ${PASTE}`);
-  return { title, channel: jsonString(details, "author") ?? "", description, url };
+  const captions = await fetchCaptions(id, fetchFn);
+  return { title, channel: jsonString(details, "author") ?? "", description, url, captions };
 }
